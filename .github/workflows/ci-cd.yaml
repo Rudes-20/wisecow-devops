@@ -54,9 +54,17 @@ jobs:
       - name: Enable Ingress
         run: |
           minikube addons enable ingress
+
           kubectl patch configmap ingress-nginx-controller -n ingress-nginx --type=merge -p '{"data":{"worker-processes":"2"}}'
+
           kubectl rollout restart deployment/ingress-nginx-controller -n ingress-nginx
+
           kubectl rollout status deployment/ingress-nginx-controller -n ingress-nginx --timeout=180s
+
+          kubectl wait --namespace ingress-nginx \
+            --for=condition=ready pod \
+            --selector=app.kubernetes.io/component=controller \
+            --timeout=180s
 
       - name: Generate TLS certificate
         run: |
@@ -65,9 +73,22 @@ jobs:
 
       - name: Deploy Wisecow
         run: |
-          kubectl apply -f k8s/
+          kubectl apply -f k8s/deployment.yaml
+          kubectl apply -f k8s/service.yaml
+
           kubectl set image deployment/wisecow wisecow=ghcr.io/rudes-20/wisecow:${{ github.sha }}
+
           kubectl rollout status deployment/wisecow --timeout=180s
+
+          for attempt in {1..12}; do
+            if kubectl apply -f k8s/ingress.yaml; then
+              exit 0
+            fi
+            echo "Ingress not ready. Retrying in 5 seconds..."
+            sleep 5
+          done
+
+          exit 1
 
       - name: Verify deployment
         run: |
