@@ -27,5 +27,40 @@ jobs:
       - name: Build Docker image
         run: docker build -t ghcr.io/rudes-20/wisecow:latest .
 
+      - name: Test Docker container
+        run: |
+          docker run -d --name wisecow-test -p 4499:4499 ghcr.io/rudes-20/wisecow:latest
+          sleep 5
+          curl --fail --max-time 15 http://localhost:4499
+          docker rm -f wisecow-test
+
       - name: Push Docker image
-        run: docker push ghcr.io/rudes-20/wisecow:latest
+        run: |
+          docker push ghcr.io/rudes-20/wisecow:latest
+          docker tag ghcr.io/rudes-20/wisecow:latest ghcr.io/rudes-20/wisecow:${{ github.sha }}
+          docker push ghcr.io/rudes-20/wisecow:${{ github.sha }}
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Start Minikube
+        uses: medyagh/setup-minikube@latest
+
+      - name: Deploy Wisecow
+        run: |
+          kubectl apply -f k8s/
+          kubectl set image deployment/wisecow wisecow=ghcr.io/rudes-20/wisecow:${{ github.sha }}
+          kubectl rollout status deployment/wisecow --timeout=180s
+
+      - name: Verify deployment
+        run: |
+          kubectl get pods
+          kubectl get services
+          kubectl port-forward service/wisecow-service 8080:80 &
+          sleep 5
+          curl --fail --max-time 15 http://localhost:8080
