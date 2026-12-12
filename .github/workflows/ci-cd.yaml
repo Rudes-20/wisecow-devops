@@ -31,7 +31,7 @@ jobs:
         run: |
           docker run -d --name wisecow-test -p 4499:4499 ghcr.io/rudes-20/wisecow:latest
           sleep 5
-          curl --fail --max-time 15 http://localhost:4499
+          curl --fail --max-time 15 http://127.0.0.1:4499
           docker rm -f wisecow-test
 
       - name: Push Docker image
@@ -51,6 +51,18 @@ jobs:
       - name: Start Minikube
         uses: medyagh/setup-minikube@latest
 
+      - name: Enable Ingress
+        run: |
+          minikube addons enable ingress
+          kubectl patch configmap ingress-nginx-controller -n ingress-nginx --type=merge -p '{"data":{"worker-processes":"2"}}'
+          kubectl rollout restart deployment/ingress-nginx-controller -n ingress-nginx
+          kubectl rollout status deployment/ingress-nginx-controller -n ingress-nginx --timeout=180s
+
+      - name: Generate TLS certificate
+        run: |
+          openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout tls.key -out tls.crt -subj "/CN=wisecow.local" -addext "subjectAltName=DNS:wisecow.local"
+          kubectl create secret tls wisecow-tls --cert=tls.crt --key=tls.key
+
       - name: Deploy Wisecow
         run: |
           kubectl apply -f k8s/
@@ -61,6 +73,10 @@ jobs:
         run: |
           kubectl get pods
           kubectl get services
-          kubectl port-forward service/wisecow-service 8080:80 &
-          sleep 5
-          curl --fail --max-time 15 http://localhost:8080
+          kubectl get ingress
+
+      - name: Verify HTTPS
+        run: |
+          kubectl port-forward -n ingress-nginx service/ingress-nginx-controller 8443:443 &
+          sleep 10
+          curl --fail --verbose --max-time 30 --cacert tls.crt --resolve wisecow.local:8443:127.0.0.1 https://wisecow.local:8443
