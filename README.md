@@ -1,6 +1,5 @@
-# Wisecow - DevOps Assessment
+# Wisecow 
 
-AccuKnox DevOps Trainee Assessment
 
 ## Tech Stack
 
